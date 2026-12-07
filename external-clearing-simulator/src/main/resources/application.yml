@@ -1,0 +1,29 @@
+server:
+  port: ${SERVER_PORT:8090}
+  shutdown: graceful
+
+spring:
+  application:
+    name: external-clearing-simulator
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+clearing:
+  # 0.0 = always accept. Set to 0.4 for a flaky dependency demo, or call POST /chaos.
+  failure-rate: ${CLEARING_FAILURE_RATE:0.0}
+  timeout-delay-ms: ${CLEARING_TIMEOUT_DELAY_MS:1500}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  level:
+    root: INFO
+    com.bank.frontoffice: INFO

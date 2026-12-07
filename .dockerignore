@@ -1,0 +1,14 @@
+# Build artefacts that must never enter a Docker build context
+**/target/
+**/node_modules/
+**/.angular/
+**/dist/
+**/coverage/
+**/logs/
+.git/
+.idea/
+.vscode/
+*.iml
+*.log
+docs/
+*.zip

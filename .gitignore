@@ -1,0 +1,35 @@
+# Maven
+target/
+*.jar.original
+.mvn/wrapper/maven-wrapper.jar
+dependency-reduced-pom.xml
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+.factorypath
+
+# Node / Angular
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+npm-debug.log*
+yarn-error.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime / local
+*.log
+logs/
+.env
+dist/
+*.zip
+test-output/
+wiremock-errors/

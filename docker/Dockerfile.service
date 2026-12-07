@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1.7
+#
+# One parameterised Dockerfile for all four Spring Boot modules.
+# Build with:  docker build -f docker/Dockerfile.service --build-arg MODULE=account-service -t bank/account-service:1.0.0 .
+#
+# The Maven layer copies the whole reactor because the services depend on bank-common.
+# BuildKit keeps this reasonably fast for repeated builds.
+
+FROM maven:3.9.9-eclipse-temurin-21 AS build
+
+ARG MODULE
+WORKDIR /workspace
+
+COPY pom.xml ./
+COPY bank-common/pom.xml bank-common/pom.xml
+COPY account-service/pom.xml account-service/pom.xml
+COPY payment-service/pom.xml payment-service/pom.xml
+COPY api-gateway/pom.xml api-gateway/pom.xml
+COPY external-clearing-simulator/pom.xml external-clearing-simulator/pom.xml
+
+# Warm the dependency cache before copying sources so code changes invalidate fewer layers.
+RUN mvn -B -q -pl "${MODULE}" -am dependency:go-offline
+
+COPY bank-common/src bank-common/src
+COPY account-service/src account-service/src
+COPY payment-service/src payment-service/src
+COPY api-gateway/src api-gateway/src
+COPY external-clearing-simulator/src external-clearing-simulator/src
+
+RUN mvn -B -pl "${MODULE}" -am -DskipTests package
+
+FROM eclipse-temurin:21-jre-jammy AS runtime
+
+ARG MODULE
+ENV APP_MODULE=${MODULE} \
+    TZ=UTC \
+    LOG_FILE=/app/logs/application.log \
+    JAVA_OPTS="-XX:MaxRAMPercentage=75 -XX:+UseG1GC -Djava.security.egd=file:/dev/./urandom"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system app \
+    && useradd --system --gid app --home-dir /app app \
+    && mkdir -p /app/logs \
+    && chown -R app:app /app
+
+WORKDIR /app
+COPY --from=build --chown=app:app /workspace/${MODULE}/target/*.jar /app/app.jar
+
+USER app
+EXPOSE 8080 8081 8082 8090
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
