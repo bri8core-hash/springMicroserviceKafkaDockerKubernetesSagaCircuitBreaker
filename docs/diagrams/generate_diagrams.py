@@ -379,10 +379,263 @@ def deployment():
     write("deployment", s)
 
 
+# ---------------------------------------------------------------- figure 6
+def business_flow():
+    """Swim-lane business flow diagram showing end-to-end transfer processing."""
+    s = Svg(1800, 1600)
+    
+    # Swim lane definitions
+    lanes = [
+        (40, "Branch User\n(Teller/Manager)", PURPLE),
+        (300, "Angular SPA\n(Frontend)", PURPLE),
+        (580, "API Gateway\n:8080", BLUE),
+        (860, "Account Service\n:8081", TEAL),
+        (1140, "Kafka\nbank.saga.events", RED),
+        (1420, "Payment Service\n:8082", TEAL),
+        (1700, "External Clearing\nSimulator :8090", SLATE),
+    ]
+    
+    lane_w = 240
+    lane_gap = 20
+    top_y = 80
+    bottom_y = 1480
+    
+    # Draw swim lane backgrounds and headers
+    for i, (x, title, color) in enumerate(lanes):
+        # Lane background
+        s.rect(x, top_y, lane_w, bottom_y - top_y, fill=color[1], stroke=color[0], rx=0, sw=1.5, opacity=0.15)
+        # Lane header
+        s.rect(x, 20, lane_w, 50, fill=color[0], stroke=color[0], rx=8, sw=0)
+        s.text(x + lane_w/2, 50, title, size=14, weight=700, fill="#ffffff")
+        # Vertical lane separator line
+        if i < len(lanes) - 1:
+            s.raw(f'<line x1="{x + lane_w + lane_gap/2}" y1="{top_y}" x2="{x + lane_w + lane_gap/2}" y2="{bottom_y}" '
+                  f'stroke="{color[0]}" stroke-width="1.5" stroke-dasharray="8 6" opacity="0.3"/>')
+    
+    # Lifelines (dashed lines down each lane)
+    for x, title, color in lanes:
+        cx = x + lane_w / 2
+        s.raw(f'<line x1="{cx}" y1="{top_y}" x2="{cx}" y2="{bottom_y}" stroke="{color[0]}" '
+              f'stroke-width="1.2" stroke-dasharray="6 8" opacity="0.5"/>')
+    
+    # Helper for messages between lanes
+    def msg(y, from_idx, to_idx, label, color=LINE, dash=None, lines=None, size=11, dy=-6, bold=False):
+        x1 = lanes[from_idx][0] + lane_w
+        x2 = lanes[to_idx][0]
+        if from_idx > to_idx:
+            x1 = lanes[from_idx][0]
+            x2 = lanes[to_idx][0] + lane_w
+        s.arrow([(x1, y), (x2, y)], color=color, dash=dash, label=label,
+                label_at=((x1 + x2) / 2, y + dy), label_size=size, label_lines=lines)
+    
+    def local_action(y, lane_idx, lines, color=None):
+        """Draw a local processing box within a lane."""
+        x = lanes[lane_idx][0] + 10
+        w = lane_w - 20
+        c = color or lanes[lane_idx][2][0]
+        # Calculate box height based on lines
+        h = 20 + len(lines) * 18
+        s.rect(x, y - h/2, w, h, fill=lanes[lane_idx][2][1], stroke=c, rx=8, sw=1.5)
+        for i, line in enumerate(lines):
+            s.text(x + w/2, y - h/2 + 18 + i * 18, line, size=10, weight=600, fill=c, anchor="middle")
+    
+    # ========== BUSINESS FLOW STEPS ==========
+    y = 120
+    step = 0
+    
+    # Step 1: User initiates transfer
+    step += 1
+    s.text(lanes[0][0] + lane_w/2, y - 30, f"Step {step}: Transfer Initiation", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 0, ["Select source/target accounts", "Enter amount, beneficiary", "Click 'Initiate Transfer'"], PURPLE[0])
+    y += 60
+    msg(y, 0, 1, "POST /api/transfers\n{amount, source, target, beneficiary, idempotencyKey}", PURPLE[0], lines=["HTTP POST", "Idempotency-Key header"])
+    y += 50
+    
+    # Step 2: Frontend validates & sends
+    step += 1
+    s.text(lanes[1][0] + lane_w/2, y - 30, f"Step {step}: Frontend Processing", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 1, ["Validate form data", "Attach JWT from storage", "Send via HTTP interceptor"], PURPLE[0])
+    y += 60
+    msg(y, 1, 2, "Forward request\nAuthorization: Bearer <jwt>\nX-Correlation-Id: <uuid>", BLUE[0], lines=["Proxy /api/**", "Add correlation ID"])
+    y += 50
+    
+    # Step 3: Gateway validates JWT & routes
+    step += 1
+    s.text(lanes[2][0] + lane_w/2, y - 30, f"Step {step}: Gateway Security & Routing", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 2, ["Validate JWT signature & expiry", "Extract roles (TELLER/MANAGER/ADMIN)", "Route to account-service:8081"], BLUE[0])
+    y += 60
+    msg(y, 2, 3, "POST /api/transfers\nAuthorization + X-Correlation-Id", TEAL[0], lines=["Route to account-service", "Preserve headers"])
+    y += 50
+    
+    # Step 4: Account Service - Local Transaction
+    step += 1
+    s.text(lanes[3][0] + lane_w/2, y - 30, f"Step {step}: Account Service - Debit & Outbox", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 3, [
+        "1. Lock source account (SELECT FOR UPDATE)",
+        "2. Validate: status=ACTIVE, currency, daily limit, balance",
+        "3. Debit account (balance -= amount)",
+        "4. Create ledger entry (TRANSFER_DEBIT)",
+        "5. Create Transfer (status=DEBITED)",
+        "6. Append FUNDS_DEBITED to outbox_event",
+        "7. Commit local transaction"
+    ], TEAL[0])
+    y += 120
+    msg(y, 3, 2, "201 Created\n{transferId, reference, status: DEBITED}", TEAL[0], dash="7 6", lines=["Response to gateway"])
+    y += 50
+    msg(y, 2, 1, "201 Created", TEAL[0], dash="7 6")
+    y += 40
+    msg(y, 1, 0, "201 Created\n{status: DEBITED}", TEAL[0], dash="7 6")
+    y += 50
+    
+    # Step 5: Outbox Publisher → Kafka
+    step += 1
+    s.text(lanes[3][0] + lane_w/2, y - 30, f"Step {step}: Async Event Publishing", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 3, [
+        "OutboxPublisher polls unpublished events",
+        "Send FUNDS_DEBITED to bank.saga.events",
+        "Key = transferId (ensures ordering)",
+        "Headers: eventType, eventId, correlationId",
+        "Mark event published_at"
+    ], RED[0])
+    y += 80
+    msg(y, 3, 4, "FUNDS_DEBITED event\n{transferId, sourceAccount, targetAccount, amount, beneficiary, ...}", RED[0], lines=["Kafka produce", "At-least-once"])
+    y += 50
+    
+    # Step 6: Payment Service consumes
+    step += 1
+    s.text(lanes[5][0] + lane_w/2, y - 30, f"Step {step}: Payment Service - Create Payment", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 5, [
+        "FundsDebitedListener consumes event",
+        "Inbox dedupe: check processed_event PK",
+        "Create Payment (status=PENDING, attempts=0)",
+        "Insert inbox row (event_id + consumer)",
+        "Commit local transaction"
+    ], TEAL[0])
+    y += 90
+    msg(y, 4, 5, "Deliver event\n(inbox dedupe)", RED[0])
+    y += 50
+    
+    # Step 7: Payment Processor scheduled
+    step += 1
+    s.text(lanes[5][0] + lane_w/2, y - 30, f"Step {step}: Payment Processing Loop", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 5, [
+        "PaymentProcessor @Scheduled (every 2s)",
+        "Claim PENDING → PROCESSING (optimistic lock)",
+        "Call ClearingGateway.submit() with Feign",
+        "Resilience4j: Circuit Breaker + Retry",
+        "Idempotency-Key = paymentId"
+    ], TEAL[0])
+    y += 90
+    msg(y, 5, 6, "POST /api/v1/clearing/payments\n{amount, beneficiary, idempotencyKey}", SLATE[0], lines=["Feign HTTP", "Circuit Breaker"])
+    y += 50
+    
+    # Step 8: Clearing Simulator responds
+    step += 1
+    s.text(lanes[6][0] + lane_w/2, y - 30, f"Step {step}: Clearing House Response", size=14, weight=700, fill=INK, anchor="middle")
+    local_action(y, 6, [
+        "Validate Idempotency-Key (prevent double-charge)",
+        "Deterministic hooks:",
+        "  • account ending in 0000 → 422 REJECTED",
+        "  • beneficiary 'TIMEOUT Corp' → 504",
+        "  • else → 200 ACCEPTED + CLR-XXXX ref",
+        "Return response"
+    ], SLATE[0])
+    y += 90
+    msg(y, 6, 5, "200 ACCEPTED / 422 / 504\n{clearingReference}", SLATE[0], dash="7 6", lines=["Clearing response"])
+    y += 50
+    
+    # Step 9a: Success path
+    step += 1
+    s.text(lanes[5][0] + lane_w/2, y - 30, f"Step {step}a: Success Path (200 ACCEPTED)", size=14, weight=700, fill=GREEN[0], anchor="middle")
+    local_action(y, 5, [
+        "PaymentProcessingService: SUCCESS",
+        "PaymentStateService.markSuccess():",
+        "  • status = SUCCESS",
+        "  • store external_reference",
+        "  • outbox PAYMENT_COMPLETED",
+        "  • Commit local TX"
+    ], GREEN[0])
+    y += 90
+    msg(y, 5, 4, "PAYMENT_COMPLETED event\n{paymentId, externalReference, amount}", RED[0], lines=["Outbox → Kafka"])
+    y += 50
+    msg(y, 4, 3, "Deliver event\n(inbox dedupe)", RED[0])
+    y += 50
+    local_action(y, 3, [
+        "AccountSagaListener: PAYMENT_COMPLETED",
+        "Inbox dedupe + status guard (only DEBITED)",
+        "If internal target (same bank):",
+        "  • Credit target account",
+        "  • Ledger TRANSFER_CREDIT",
+        "Transfer.status = COMPLETED",
+        "Outbox TRANSFER_COMPLETED",
+        "Commit local TX"
+    ], GREEN[0])
+    y += 100
+    
+    # Step 9b: Compensation path
+    y += 20
+    s.raw('<line x1="70" y1="' + str(y) + '" x2="1730" y2="' + str(y) + '" stroke="#e3b4b4" stroke-width="1.5" stroke-dasharray="8 8"/>')
+    s.text(900, y + 10, "COMPENSATION PATH — Business Rejection (422) or Timeout Exhausted (503×3)", 
+           size=14, weight=700, fill=RED[0], anchor="middle")
+    y += 40
+    
+    step += 1
+    s.text(lanes[6][0] + lane_w/2, y - 20, f"Step {step}b: Clearing Rejects (422/504)", size=13, weight=700, fill=RED[0], anchor="middle")
+    local_action(y, 6, [
+        "422 REJECTED (invalid beneficiary) OR",
+        "504 timeout → Retry (max 3 attempts)",
+        "Exponential backoff: 2s, 4s, 8s",
+        "Circuit Breaker opens after 50% failures"
+    ], RED[0])
+    y += 80
+    msg(y, 6, 5, "422 REJECTED / 504 timeout", RED[0], dash="7 6")
+    y += 50
+    local_action(y, 5, [
+        "PaymentProcessingService: FAILED",
+        "PaymentStateService.markFailed():",
+        "  • status = FAILED",
+        "  • failure_reason = 'Beneficiary invalid' / 'Timeout'",
+        "  • outbox PAYMENT_FAILED",
+        "  • Commit local TX"
+    ], RED[0])
+    y += 80
+    msg(y, 5, 4, "PAYMENT_FAILED event\n{paymentId, reason, retryable=false}", RED[0], lines=["Outbox → Kafka"])
+    y += 50
+    msg(y, 4, 3, "Deliver event\n(inbox dedupe)", RED[0])
+    y += 50
+    local_action(y, 3, [
+        "AccountSagaListener: PAYMENT_FAILED",
+        "Inbox dedupe + status guard (only DEBITED)",
+        "Transfer.status = COMPENSATING",
+        "Credit SOURCE account (ignores frozen status)",
+        "Ledger REVERSAL_CREDIT",
+        "Transfer.status = COMPENSATED",
+        "Outbox TRANSFER_COMPENSATED",
+        "Commit local TX — balance restored!"
+    ], RED[0])
+    y += 110
+    
+    # UI Polling
+    s.text(lanes[1][0] + lane_w/2, y - 20, "UI Polling: GET /api/transfers/{id} → COMPLETED or COMPENSATED", 
+           size=12, weight=600, fill=MUTED, anchor="middle")
+    s.text(lanes[1][0] + lane_w/2, y + 15, "Payment View: GET /api/transfers/{id}/payment (degrades gracefully if payment-service down)", 
+           size=11, fill=MUTED, anchor="middle", italic=True)
+    
+    # Key principles box
+    y += 60
+    s.rect(80, y, 1640, 80, fill="#f6f9fc", stroke="#c7d6e5", rx=12, sw=1.5)
+    s.text(900, y + 25, "KEY PRINCIPLES", size=14, weight=700, fill=INK, anchor="middle")
+    s.text(900, y + 50, "• Every step is idempotent: Idempotency-Key (HTTP), event_id PK (Kafka inbox), status guards (state machine)  •  No distributed transactions: local TX + async events + explicit compensation  •  Kafka key = transferId keeps saga on one partition for ordering  •  Circuit Breaker + Retry + Backoff prevent cascade failures  •  Frozen accounts cannot block compensation — credit() ignores status", 
+           size=11, fill=MUTED, anchor="middle")
+    
+    write("business-flow", s)
+
+
 if __name__ == "__main__":
     architecture()
     components()
     sequence()
     statemachine()
     deployment()
+    business_flow()
 
