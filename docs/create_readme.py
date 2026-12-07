@@ -19,6 +19,7 @@ DIAGRAMS = {
     "saga-sequence": ("SAGA Sequence Diagram - Success & Compensation Paths", "saga-sequence.png"),
     "transfer-states": ("Transfer State Machine", "transfer-states.png"),
     "deployment": ("Deployment Topology - Docker Compose / Kubernetes", "deployment.png"),
+    "business-flow": ("Business Flow Diagram - Swim Lane End-to-End Transfer Processing", "business-flow.png"),
 }
 
 def add_heading(doc, text, level):
